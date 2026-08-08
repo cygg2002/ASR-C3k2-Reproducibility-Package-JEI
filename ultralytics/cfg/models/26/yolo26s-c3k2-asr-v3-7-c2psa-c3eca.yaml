@@ -1,0 +1,5 @@
+# Ultralytics AGPL-3.0 License - https://ultralytics.com/license
+
+# Scale alias for YOLO26s + ASRv3.7-C2PSA-C3ECA.
+_parent: yolo26-c3k2-asr-v3-7-c2psa-c3eca.yaml
+scale: s

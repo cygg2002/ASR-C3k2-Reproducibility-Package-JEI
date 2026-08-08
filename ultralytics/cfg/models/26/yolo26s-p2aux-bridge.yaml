@@ -1,0 +1,5 @@
+# Ultralytics AGPL-3.0 License - https://ultralytics.com/license
+
+# Scale alias for YOLO26s + P2AuxBridge.
+_parent: yolo26-p2aux-bridge.yaml
+scale: s

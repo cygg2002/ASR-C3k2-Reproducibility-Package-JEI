@@ -1,0 +1,106 @@
+# Ultralytics AGPL-3.0 License - https://ultralytics.com/license
+#
+# CCT-v8: DetectASRCDG with uniform 96/96/96 widths (a.k.a. CDG-Slim96)
+#
+# Theory
+# ------
+# Three of the top-3 single-point CCT variants live entirely in the head:
+#
+#   #1 RepReg-Head : modifies regression
+#   #2 SlimCls96   : caps cls tower width at 96 (regularization)   mAP50-95 0.403
+#   #3 CDG-Head    : non-uniform 96/112/160 + zero-init P4/P5 gate mAP50-95 0.402
+#
+# Two facts from the ablation:
+#   - DetectASRCDGWidthOnly (96/112/160, NO gate)  : mAP50-95 0.398
+#   - DetectASRCDG          (96/112/160, WITH gate): mAP50-95 0.402
+# So the zero-init P4/P5 channel context gate is worth +0.004.
+#
+# Two facts from SlimCls dose curve:
+#   - SlimCls80  : 0.390  (over-compressed)
+#   - SlimCls96  : 0.403  (sweet spot)
+#   - SlimCls112 : 0.392  (under-regularized)
+# So 96 channels is the unique CCT cls-width sweet spot.
+#
+# Hypothesis
+# ----------
+# The CDG widths (96/112/160) ascend with depth, mirroring backbone channels.
+# But the *regularization* signal from SlimCls says CCT actually prefers a
+# narrower cls tower at every scale. CDG's standalone improvement over its own
+# WidthOnly ablation is purely from the gate, not from being wider than SlimCls.
+# So a head with:
+#
+#   - uniform width 96 (SlimCls96 sweet spot at every scale, including P5)
+#   - the same zero-init P4/P5 channel context gate as CDG
+#
+# should compose the regularization gain of SlimCls96 with the calibration
+# gain of CDG's gate, *inside one head*, with no backbone change. This is the
+# only "two-mechanism" composition we have not yet tested where both mechanisms
+# act on the same tensor and cannot conflict via training-equilibrium drift
+# (unlike P5Shell+head, which kept failing).
+#
+# Implementation
+# --------------
+# DetectASRCDG already supports per-scale cls widths via its constructor and
+# clamps them by `max(min(nc, max(ch, min(nc, 100))), c)`. Passing (96, 96, 96)
+# yields uniform 96-ch cls towers with the default gate_levels = (1, 2), i.e.
+# zero-init context gate on P4 and P5 only. No new Python class is needed.
+#
+# Expected on CCT (vs current best 0.405)
+# ---------------------------------------
+# Best case (gain composes additively):
+#   Precision : 0.755 - 0.770  (P-side close to CDG)
+#   Recall    : 0.540 - 0.550  (R-side close to SlimCls96)
+#   mAP50-95  : 0.405 - 0.408
+# Saturation case (gains overlap):
+#   mAP50-95  : 0.402 - 0.404  (still in top-tier)
+# Failure case (96 is too narrow at P5):
+#   Recall    : drops below 0.530, mAP50-95 ~0.395
+#
+# Risk
+# ----
+# CDG-p5only160 (#41, 0.391) already showed that P5 is the most width-sensitive
+# scale in CDG. Compressing P5 from 160 -> 96 could over-regularize. The risk
+# is similar to CCT-v3 (P5Shell+SlimCls96) collapsing Recall, but here the
+# zero-init gate provides a learnable calibration safety net that v3 lacked.
+
+nc: 80
+end2end: True
+reg_max: 1
+scales:
+  n: [0.50, 0.25, 1024]
+  s: [0.50, 0.50, 1024]
+  m: [0.50, 1.00, 512]
+  l: [1.00, 1.00, 512]
+  x: [1.00, 1.50, 512]
+
+backbone:
+  - [-1, 1, Conv, [64, 3, 2]]
+  - [-1, 1, Conv, [128, 3, 2]]
+  - [-1, 2, C3k2ASRv37, [256, False, 0.25]]
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [-1, 2, C3k2ASRv37, [512, False, 0.25]]
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [-1, 2, C3k2ASRv37, [512, True]]
+  - [-1, 1, Conv, [1024, 3, 2]]
+  - [-1, 2, C3k2ASRv37, [1024, True]]
+  - [-1, 1, SPPF, [1024, 5, 3, True]]
+  - [-1, 2, C2PSA, [1024]]
+
+head:
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 6], 1, Concat, [1]]
+  - [-1, 2, C3k2ASRv37, [512, True]]
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 4], 1, Concat, [1]]
+  - [-1, 2, C3k2ASRv37, [256, True]]
+
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 13], 1, Concat, [1]]
+  - [-1, 2, C3k2ASRv37, [512, True]]
+
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [[-1, 10], 1, Concat, [1]]
+  - [-1, 1, C3k2ASRv37, [1024, True, 0.5, True]]
+
+  - [[16, 19, 22], 1, DetectASRCDG, [nc, 96, 96, 96]]

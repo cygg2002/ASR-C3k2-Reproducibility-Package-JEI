@@ -1,0 +1,6 @@
+# Ultralytics AGPL-3.0 License - https://ultralytics.com/license
+
+# Scale alias for YOLO26s + ASRv3.7-P2CAS.
+# yaml_model_load resolves this to yolo26-c3k2-asr-v3-7-p2cas.yaml and infers scale='s' from this filename.
+_parent: yolo26-c3k2-asr-v3-7-p2cas.yaml
+scale: s
